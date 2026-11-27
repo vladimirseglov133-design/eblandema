@@ -1,0 +1,273 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local SPEED = 300
+local flying = false
+local isMobile = UIS.TouchEnabled
+
+local humanoid, root
+local attachment, velocity, orientation
+local flyConn, noclipConn
+local oldAutoRotate, oldPlatformStand
+local collisions = {}
+
+-- Мобильные флаги
+local mF, mB, mL, mR, mU, mD = false, false, false, false, false, false
+
+-- ================= GUI =================
+local gui = Instance.new("ScreenGui")
+gui.Name = "FlyGui"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = player:WaitForChild("PlayerGui")
+
+-- Маленькая панель
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(155, 78)
+panel.Position = UDim2.fromOffset(10, 10)
+panel.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
+panel.Active = true
+panel.Parent = gui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 24)
+title.BackgroundTransparency = 1
+title.Text = "✈ FLY"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.TextSize = 13
+title.Font = Enum.Font.GothamBold
+title.Parent = panel
+
+local status = Instance.new("TextLabel")
+status.Position = UDim2.fromOffset(6, 22)
+status.Size = UDim2.new(1, -12, 0, 16)
+status.BackgroundTransparency = 1
+status.Text = "ВЫКЛ"
+status.TextColor3 = Color3.fromRGB(255, 100, 100)
+status.TextSize = 11
+status.Font = Enum.Font.Gotham
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Parent = panel
+
+local flyBtn = Instance.new("TextButton")
+flyBtn.Position = UDim2.fromOffset(6, 42)
+flyBtn.Size = UDim2.new(1, -12, 0, 28)
+flyBtn.BackgroundColor3 = Color3.fromRGB(65, 115, 220)
+flyBtn.TextColor3 = Color3.new(1, 1, 1)
+flyBtn.Font = Enum.Font.GothamBold
+flyBtn.TextSize = 12
+flyBtn.Text = "ВКЛЮЧИТЬ"
+flyBtn.Parent = panel
+Instance.new("UICorner", flyBtn).CornerRadius = UDim.new(0, 8)
+
+-- ================= ПЕРЕТАСКИВАНИЕ =================
+local dragging, dragStart, panelStart = false, Vector2.zero, UDim2.new()
+
+panel.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1
+		and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	if input.Position.Y - panel.AbsolutePosition.Y > 26 then return end
+	dragging = true
+	dragStart = input.Position
+	panelStart = panel.Position
+end)
+
+UIS.InputChanged:Connect(function(input)
+	if not dragging then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement
+		and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local d = input.Position - dragStart
+	panel.Position = UDim2.fromOffset(panelStart.X.Offset + d.X, panelStart.Y.Offset + d.Y)
+end)
+
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+-- ================= МОБИЛЬНЫЕ КНОПКИ =================
+local mobileFrame = Instance.new("Frame")
+mobileFrame.Size = UDim2.fromScale(1, 1)
+mobileFrame.BackgroundTransparency = 1
+mobileFrame.Visible = false
+mobileFrame.Parent = gui
+
+local function mkBtn(text, pos)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.Size = UDim2.fromOffset(60, 60)
+	b.Position = pos
+	b.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	b.BackgroundTransparency = 0.7
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.TextSize = 22
+	b.Font = Enum.Font.GothamBold
+	b.Parent = mobileFrame
+	Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+	return b
+end
+
+-- D-pad слева
+local bF = mkBtn("▲", UDim2.new(0, 60, 1, -170))
+local bB = mkBtn("▼", UDim2.new(0, 60, 1, -80))
+local bL = mkBtn("◀", UDim2.new(0, 10, 1, -125))
+local bR = mkBtn("▶", UDim2.new(0, 110, 1, -125))
+
+-- Вверх/Вниз справа
+local bU = mkBtn("⬆", UDim2.new(1, -80, 1, -170))
+local bD = mkBtn("⬇", UDim2.new(1, -80, 1, -80))
+
+local function bind(btn, on, off)
+	btn.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch then on() end
+	end)
+	btn.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch then off() end
+	end)
+end
+
+bind(bF, function() mF = true end, function() mF = false end)
+bind(bB, function() mB = true end, function() mB = false end)
+bind(bL, function() mL = true end, function() mL = false end)
+bind(bR, function() mR = true end, function() mR = false end)
+bind(bU, function() mU = true end, function() mU = false end)
+bind(bD, function() mD = true end, function() mD = false end)
+
+-- ================= ЛОГИКА ПОЛЁТА =================
+local function updateMenu()
+	if flying then
+		status.Text = "ВКЛ · NoClip"
+		status.TextColor3 = Color3.fromRGB(80, 255, 120)
+		flyBtn.Text = "ВЫКЛЮЧИТЬ"
+		flyBtn.BackgroundColor3 = Color3.fromRGB(200, 55, 55)
+	else
+		status.Text = "ВЫКЛ"
+		status.TextColor3 = Color3.fromRGB(255, 100, 100)
+		flyBtn.Text = "ВКЛЮЧИТЬ"
+		flyBtn.BackgroundColor3 = Color3.fromRGB(65, 115, 220)
+	end
+	mobileFrame.Visible = flying and isMobile
+end
+
+local function stopFly()
+	if not flying then return end
+	flying = false
+
+	if flyConn then flyConn:Disconnect(); flyConn = nil end
+	if noclipConn then noclipConn:Disconnect(); noclipConn = nil end
+
+	if velocity then velocity:Destroy() end
+	if orientation then orientation:Destroy() end
+	if attachment then attachment:Destroy() end
+	velocity, orientation, attachment = nil, nil, nil
+
+	for p, v in pairs(collisions) do
+		if p.Parent then p.CanCollide = v end
+	end
+	collisions = {}
+
+	if humanoid and humanoid.Parent then
+		humanoid.AutoRotate = oldAutoRotate
+		humanoid.PlatformStand = oldPlatformStand
+	end
+
+	mF, mB, mL, mR, mU, mD = false, false, false, false, false, false
+	updateMenu()
+end
+
+local function startFly()
+	local char = player.Character
+	if not char then return end
+
+	humanoid = char:FindFirstChildOfClass("Humanoid")
+	root = char:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or humanoid.Health <= 0 then return end
+
+	oldAutoRotate = humanoid.AutoRotate
+	oldPlatformStand = humanoid.PlatformStand
+	humanoid.AutoRotate = false
+	humanoid.PlatformStand = true
+
+	attachment = Instance.new("Attachment")
+	attachment.Parent = root
+
+	velocity = Instance.new("LinearVelocity")
+	velocity.Attachment0 = attachment
+	velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+	velocity.ForceLimitsEnabled = false
+	velocity.Parent = root
+
+	orientation = Instance.new("AlignOrientation")
+	orientation.Attachment0 = attachment
+	orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	orientation.RigidityEnabled = true
+	orientation.CFrame = root.CFrame
+	orientation.Parent = root
+
+	flying = true
+
+	noclipConn = RunService.Stepped:Connect(function()
+		for _, p in ipairs(char:GetDescendants()) do
+			if p:IsA("BasePart") then
+				if collisions[p] == nil then collisions[p] = p.CanCollide end
+				p.CanCollide = false
+			end
+		end
+	end)
+
+	flyConn = RunService.RenderStepped:Connect(function()
+		if not root.Parent or humanoid.Health <= 0 then stopFly() return end
+
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+
+		local dir = Vector3.zero
+
+		-- Клавиатура
+		if not UIS:GetFocusedTextBox() then
+			if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
+			if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
+			if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
+			if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
+			if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+			if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+		end
+
+		-- Тач-кнопки
+		if mF then dir += cam.CFrame.LookVector end
+		if mB then dir -= cam.CFrame.LookVector end
+		if mR then dir += cam.CFrame.RightVector end
+		if mL then dir -= cam.CFrame.RightVector end
+		if mU then dir += Vector3.yAxis end
+		if mD then dir -= Vector3.yAxis end
+
+		velocity.VectorVelocity = dir.Magnitude > 0 and dir.Unit * SPEED or Vector3.zero
+
+		local flat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+		if flat.Magnitude > 0.01 then
+			orientation.CFrame = CFrame.lookAt(Vector3.zero, flat)
+		end
+	end)
+
+	updateMenu()
+end
+
+local function toggle()
+	if flying then stopFly() else startFly() end
+end
+
+flyBtn.Activated:Connect(toggle)
+
+UIS.InputBegan:Connect(function(input, gpe)
+	if gpe or UIS:GetFocusedTextBox() then return end
+	if input.KeyCode == Enum.KeyCode.X then toggle()
+	elseif input.KeyCode == Enum.KeyCode.B then panel.Visible = not panel.Visible end
+end)
+
+player.CharacterRemoving:Connect(stopFly)
+updateMenu()
